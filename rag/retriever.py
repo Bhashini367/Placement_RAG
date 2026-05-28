@@ -1,26 +1,22 @@
-from langchain_community.vectorstores import FAISS
 from langchain_community.retrievers import BM25Retriever
 from langchain.retrievers import EnsembleRetriever
 
-def create_hybrid_retriever(chunks, embeddings):
 
-    # FAISS Retriever
-    vectorstore = FAISS.from_documents(
-        chunks,
-        embeddings
-    )
+def create_hybrid_retriever(vectorstore, documents):
 
+    # FAISS retriever
     faiss_retriever = vectorstore.as_retriever(
-        search_kwargs={"k": 3}
+        search_kwargs={"k": 5}
     )
 
-    # BM25 Retriever
-    bm25_retriever = BM25Retriever.from_documents(chunks)
-    bm25_retriever.k = 3
+    # BM25 retriever
+    bm25_retriever = BM25Retriever.from_documents(documents)
 
-    # Hybrid Retriever
+    bm25_retriever.k = 5
+
+    # Hybrid retriever
     hybrid_retriever = EnsembleRetriever(
-        retrievers=[bm25_retriever, faiss_retriever],
+        retrievers=[faiss_retriever, bm25_retriever],
         weights=[0.5, 0.5]
     )
 

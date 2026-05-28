@@ -1,7 +1,7 @@
 import streamlit as st
 from rag.embeddings import create_vectorstore
 from rag.loader import load_pdf
-from rag.splitter import split_documents
+from rag.splitter import split_text_documents
 from rag.embeddings import get_embedding_model
 from rag.retriever import create_hybrid_retriever
 from rag.chain import create_chain
@@ -27,7 +27,7 @@ st.title("📚 Hybrid RAG Application")
 @st.cache_resource
 def setup_rag():
 
-    pdf_path = "data/Placement_RAG_Dataset_Enhanced(1).pdf"
+    pdf_path = "data/Placement_RAG_Dataset_Enhanced.pdf"
 
     # TEXT EXTRACTION
     documents = load_pdf(pdf_path)
