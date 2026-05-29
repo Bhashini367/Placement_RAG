@@ -1,9 +1,14 @@
 import pdfplumber
+import pandas as pd
+
+from langchain_core.documents import Document
 
 
 def extract_tables(pdf_path):
 
-    table_chunks = []
+    all_table_chunks = []
+
+    all_dataframes = []
 
     with pdfplumber.open(pdf_path) as pdf:
 
@@ -13,40 +18,39 @@ def extract_tables(pdf_path):
 
             for table in tables:
 
-                # Skip empty tables
-                if not table:
+                if not table or len(table) < 2:
                     continue
 
                 headers = table[0]
 
                 rows = table[1:]
 
-                for row in rows:
+                try:
+                    # Create dataframe
+                    df = pd.DataFrame(rows, columns=headers)
 
-                    # Skip invalid rows
-                    if not row:
-                        continue
+                    # Store dataframe
+                    all_dataframes.append(df)
 
-                    # Convert row into dictionary
-                    row_data = {}
+                    # Create semantic row chunks
+                    for _, row in df.iterrows():
 
-                    for header, value in zip(headers, row):
+                        row_text = ", ".join(
+                            f"{col}: {row[col]}"
+                            for col in df.columns
+                        )
 
-                        if header:
-                            row_data[header] = value
+                        doc = Document(
+                            page_content=row_text,
+                            metadata={
+                                "type": "table",
+                                "page": page_number + 1
+                            }
+                        )
 
-                    # Convert structured row into text
-                    row_text = ", ".join(
-                        f"{key}: {value}"
-                        for key, value in row_data.items()
-                    )
+                        all_table_chunks.append(doc)
 
-                    table_chunks.append({
-                        "content": row_text,
-                        "metadata": {
-                            "type": "table",
-                            "page": page_number + 1
-                        }
-                    })
+                except Exception as e:
+                    print(f"Table processing error: {e}")
 
-    return table_chunks
+    return all_table_chunks, all_dataframes
