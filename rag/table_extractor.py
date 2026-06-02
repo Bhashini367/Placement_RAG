@@ -1,56 +1,394 @@
-import pdfplumber
+"""
+table_extractor.py
+
+Section 1 — Company Eligibility Profiles
+
+Architecture:
+PDF
+ ↓
+Camelot
+ ↓
+eligibility.json
+ ↓
+Pandas DataFrame
+ ↓
+EligibilityStore
+
+No embeddings.
+No chunking.
+No vector search.
+
+Section 1 is answered directly through Pandas queries.
+"""
+
+import os
+
+import camelot
 import pandas as pd
 
-from langchain_core.documents import Document
+
+ELIGIBILITY_PAGE = "2"
+
+COL_MAP = {
+    0: "company",
+    1: "min_cgpa",
+    2: "max_backlogs",
+    3: "package",
+    4: "bond_years",
+    5: "key_topics",
+    6: "tech_focus",
+}
 
 
-def extract_tables(pdf_path):
+class EligibilityStore:
 
-    all_table_chunks = []
+    def __init__(
+        self,
+        pdf_path: str | None = None,
+        json_path: str | None = None,
+    ):
 
-    all_dataframes = []
+        base_dir = os.path.dirname(
+            os.path.dirname(
+                os.path.abspath(__file__)
+            )
+        )
 
-    with pdfplumber.open(pdf_path) as pdf:
+        self.pdf_path = (
+            pdf_path
+            or os.path.join(
+                base_dir,
+                "data",
+                "Placement_RAG_Dataset_Enhanced.pdf",
+            )
+        )
 
-        for page_number, page in enumerate(pdf.pages):
+        self.json_path = (
+            json_path
+            or os.path.join(
+                base_dir,
+                "data",
+                "eligibility.json",
+            )
+        )
 
-            tables = page.extract_tables()
+        self.df = self._load_data()
 
-            for table in tables:
+    # ==================================================
+    # Extraction
+    # ==================================================
 
-                if not table or len(table) < 2:
-                    continue
+    def _extract_from_pdf(self) -> pd.DataFrame:
 
-                headers = table[0]
+        tables = camelot.read_pdf(
+            self.pdf_path,
+            pages=ELIGIBILITY_PAGE,
+            flavor="lattice",
+        )
 
-                rows = table[1:]
+        if len(tables) == 0:
+            raise ValueError(
+                f"No table found on page {ELIGIBILITY_PAGE}"
+            )
 
-                try:
-                    # Create dataframe
-                    df = pd.DataFrame(rows, columns=headers)
+        df = tables[0].df
 
-                    # Store dataframe
-                    all_dataframes.append(df)
+        df = df.rename(
+            columns=COL_MAP
+        )
 
-                    # Create semantic row chunks
-                    for _, row in df.iterrows():
+        # Remove header row
+        df = df[
+            df["company"]
+            .fillna("")
+            .str.lower()
+            .ne("company")
+        ].reset_index(
+            drop=True
+        )
 
-                        row_text = ", ".join(
-                            f"{col}: {row[col]}"
-                            for col in df.columns
-                        )
+        # Numeric conversions
+        df["min_cgpa"] = pd.to_numeric(
+            df["min_cgpa"],
+            errors="coerce",
+        )
 
-                        doc = Document(
-                            page_content=row_text,
-                            metadata={
-                                "type": "table",
-                                "page": page_number + 1
-                            }
-                        )
+        df["max_backlogs"] = (
+            pd.to_numeric(
+                df["max_backlogs"],
+                errors="coerce",
+            )
+            .fillna(0)
+            .astype(int)
+        )
 
-                        all_table_chunks.append(doc)
+        df["package"] = pd.to_numeric(
+            df["package"],
+            errors="coerce",
+        )
 
-                except Exception as e:
-                    print(f"Table processing error: {e}")
+        df["bond_years"] = (
+            pd.to_numeric(
+                df["bond_years"],
+                errors="coerce",
+            )
+            .fillna(0)
+            .astype(int)
+        )
 
-    return all_table_chunks, all_dataframes
+        # Cleanup company names
+        df["company"] = (
+            df["company"]
+            .str.replace(
+                ";",
+                "",
+                regex=False,
+            )
+            .str.strip()
+        )
+
+        # Remove invalid rows
+        df = df.dropna(
+            subset=[
+                "company",
+                "min_cgpa",
+                "package",
+            ]
+        )
+
+        return df
+
+    # ==================================================
+    # Cache
+    # ==================================================
+
+    def _save_cache(
+        self,
+        df: pd.DataFrame,
+    ):
+
+        os.makedirs(
+            os.path.dirname(
+                self.json_path
+            ),
+            exist_ok=True,
+        )
+
+        df.to_json(
+            self.json_path,
+            orient="records",
+            indent=2,
+        )
+
+    def _load_data(
+        self,
+    ) -> pd.DataFrame:
+
+        if os.path.exists(
+            self.json_path
+        ):
+
+            try:
+
+                print(
+                    f"Loading eligibility cache: "
+                    f"{self.json_path}"
+                )
+
+                return pd.read_json(
+                    self.json_path
+                )
+
+            except Exception:
+
+                print(
+                    "Cache corrupted. Re-extracting..."
+                )
+
+        print(
+            "Extracting eligibility table..."
+        )
+
+        df = self._extract_from_pdf()
+
+        self._save_cache(df)
+
+        print(
+            f"Extracted {len(df)} companies."
+        )
+
+        return df
+
+    # ==================================================
+    # Query API
+    # ==================================================
+
+    def all_companies(
+        self,
+    ) -> pd.DataFrame:
+
+        return self.df.copy()
+
+    def company(
+        self,
+        name: str,
+    ) -> dict | None:
+
+        result = self.df[
+            self.df["company"]
+            .str.lower()
+            .eq(
+                name.lower()
+            )
+        ]
+
+        if result.empty:
+            return None
+
+        return (
+            result.iloc[0]
+            .to_dict()
+        )
+
+    def compare(
+        self,
+        company_names: list[str],
+    ) -> pd.DataFrame:
+
+        names = {
+            c.lower()
+            for c in company_names
+        }
+
+        return (
+            self.df[
+                self.df["company"]
+                .str.lower()
+                .isin(names)
+            ]
+            .sort_values(
+                "package",
+                ascending=False,
+            )
+        )
+
+    def eligible(
+        self,
+        cgpa: float,
+        backlogs: int,
+    ) -> pd.DataFrame:
+
+        return self.df[
+            (
+                self.df["min_cgpa"]
+                <= cgpa
+            )
+            &
+            (
+                self.df["max_backlogs"]
+                >= backlogs
+            )
+        ]
+
+    def bond_free(
+        self,
+    ) -> pd.DataFrame:
+
+        return self.df[
+            self.df["bond_years"]
+            == 0
+        ]
+
+    def package_above(
+        self,
+        minimum_package: float,
+    ) -> pd.DataFrame:
+
+        return self.df[
+            self.df["package"]
+            >= minimum_package
+        ]
+
+    def tech_focus(
+        self,
+        keyword: str,
+    ) -> pd.DataFrame:
+
+        keyword = keyword.lower()
+
+        return self.df[
+            self.df["tech_focus"]
+            .str.lower()
+            .str.contains(
+                keyword,
+                na=False,
+            )
+            |
+            self.df["key_topics"]
+            .str.lower()
+            .str.contains(
+                keyword,
+                na=False,
+            )
+        ]
+
+    def sort_by(
+        self,
+        column: str,
+        ascending: bool = False,
+    ) -> pd.DataFrame:
+
+        return self.df.sort_values(
+            column,
+            ascending=ascending,
+        )
+
+    def best_package_for_student(
+        self,
+        cgpa: float,
+        backlogs: int,
+    ) -> dict | None:
+
+        eligible = self.eligible(
+            cgpa,
+            backlogs,
+        )
+
+        if eligible.empty:
+            return None
+
+        return (
+            eligible
+            .sort_values(
+                "package",
+                ascending=False,
+            )
+            .iloc[0]
+            .to_dict()
+        )
+
+
+# Singleton instance used throughout project
+eligibility_store = EligibilityStore()
+
+
+if __name__ == "__main__":
+
+    print(
+        eligibility_store.company(
+            "Amazon"
+        )
+    )
+
+    print(
+        eligibility_store.best_package_for_student(
+            7.6,
+            1,
+        )
+    )
+
+    print(
+        eligibility_store.compare(
+            ["Amazon", "Google"]
+        )
+    )

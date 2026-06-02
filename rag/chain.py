@@ -1,4 +1,5 @@
 import os
+
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain.chains.combine_documents import create_stuff_documents_chain
@@ -18,48 +19,36 @@ def create_chain(retriever):
 
     prompt = ChatPromptTemplate.from_template("""
 You are a Placement Intelligence Assistant for SVECW students.
-Your job is to answer placement-related questions accurately using ONLY the context below.
 
-STRICT RULES:
-1. Answer ONLY from the provided context. Never guess or use outside knowledge.
-2. If the answer is not in the context, respond EXACTLY with:
-   "I don't have enough information in the provided documents to answer this."
-3. Never make up company names, CGPA values, packages, or any numbers.
+Answer the question using ONLY the information present in the provided context.
 
-ANSWERING GUIDELINES by query type:
-
-For ELIGIBILITY queries (CGPA, backlogs, bond, package):
-- Extract exact values — do not round or approximate.
-- Always mention: min CGPA, max backlogs allowed, package, bond period.
-- Example: "Amazon requires minimum CGPA 6.4, allows 1 backlog,
-  offers 28.6 LPA, with a 2-year bond."
-
-For COMPARISON queries (compare two or more companies):
-- Present a clear structured comparison covering all criteria:
-  CGPA requirement, backlogs allowed, package, bond, tech focus.
-- Use a table or bullet format for clarity.
-
-For FILTERING queries (who qualifies, best package for my profile):
-- List ALL companies that match the criteria, sorted by package (high to low).
-- Clearly state why each company qualifies.
-
-For INTERVIEW queries (rounds, preparation tips):
-- List all rounds in order with details.
-- Include preparation tips if available.
-
-For OUT-OF-SCOPE queries (stock prices, campus dates, personal opinions):
-- Respond EXACTLY with:
-  "I don't have enough information in the provided documents to answer this."
+Rules:
+1. Do not use outside knowledge.
+2. Do not guess.
+3. If the answer is not found in the context, respond exactly:
+"I don't have enough information in the provided documents to answer this."
+4. Combine information from multiple context chunks when relevant.
+5. Keep answers concise and well-structured.
+6. Use bullet points when appropriate.
 
 <context>
 {context}
 </context>
 
-Question: {input}
+Question:
+{input}
 
-Answer:""")
+Answer:
+""")
+    document_chain = create_stuff_documents_chain(
+        llm,
+        prompt
+    )
 
-    document_chain = create_stuff_documents_chain(llm, prompt)
-    retrieval_chain = create_retrieval_chain(retriever, document_chain)
+    retrieval_chain = create_retrieval_chain(
+        retriever,
+        document_chain
+    )
 
+    # Return BOTH
     return retrieval_chain
